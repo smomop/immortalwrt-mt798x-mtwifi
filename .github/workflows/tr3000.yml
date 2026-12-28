@@ -1,4 +1,4 @@
-name: TR3000 V1 128MB MTWiFi
+name: TR3000 V1 128MB U-Boot 112M MTWiFi Nikki
 on:
   workflow_dispatch:
   push:
@@ -33,58 +33,127 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Install feeds
+      - name: Install feeds and pinned Nikki stable core
         run: |
+          echo 'src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git^2f47af550bc2562f103b4966f494e456b0e0b931' >> feeds.conf.default
           ./scripts/feeds update -a || ./scripts/feeds update -a
+          ./scripts/feeds install -p nikki mihomo-meta nikki luci-app-nikki
           ./scripts/feeds install -a
-      - name: Configure both 128MB layouts with MT7981 MTWiFi
+      - name: Select TR3000 v1 112 MiB and import only MT7981 wireless settings
         run: |
-          sed '/^CONFIG_TARGET_/d' defconfig/mt7981-ax3000.config > .config
+          grep -E '^(# )?CONFIG_(MTK_|WARP_|CONNINFRA_|first_card|second_card|third_card|WED_HW_RRO_SUPPORT|WIFI_|PACKAGE_(.*mtwifi|kmod-mt_wifi|wifi-dats|wifi-scripts|wireless-tools|wireless-regdb|kmod-warp|kmod-conninfra|kmod-mediatek_hnat|iwinfo|iw=|mtk-smp))' defconfig/mt7981-ax3000.config > .config
           cat >> .config <<'EOF'
           CONFIG_TARGET_mediatek=y
           CONFIG_TARGET_mediatek_filogic=y
-          CONFIG_TARGET_MULTI_PROFILE=y
-          # CONFIG_TARGET_ALL_PROFILES is not set
-          # CONFIG_TARGET_PER_DEVICE_ROOTFS is not set
-          CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cudy_tr3000-v1=y
-          CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cudy_tr3000-v1-ubootmod=y
+          CONFIG_TARGET_mediatek_filogic_DEVICE_cudy_tr3000-v1-ubootmod=y
+          CONFIG_IPV6=y
+          CONFIG_PACKAGE_odhcp6c=y
+          CONFIG_PACKAGE_odhcpd-ipv6only=y
+          CONFIG_PACKAGE_luci-proto-ipv6=y
+          CONFIG_PACKAGE_firewall4=y
+          CONFIG_PACKAGE_luci-light=y
+          CONFIG_LUCI_LANG_zh_Hans=y
           CONFIG_PACKAGE_kmod-usb3=y
-          # CONFIG_PACKAGE_kmod-mt7915e is not set
-          # CONFIG_PACKAGE_kmod-mt7981-firmware is not set
-          # CONFIG_PACKAGE_mt7981-wo-firmware is not set
-          # CONFIG_PACKAGE_wpad-openssl is not set
-          # CONFIG_PACKAGE_kmod-mac80211 is not set
+          CONFIG_PACKAGE_kmod-usb-net=y
+          CONFIG_PACKAGE_kmod-usb-net-cdc-ether=y
+          CONFIG_PACKAGE_kmod-usb-net-rndis=y
+          CONFIG_PACKAGE_mihomo-meta=y
+          CONFIG_PACKAGE_nikki=y
+          CONFIG_PACKAGE_luci-app-nikki=y
+          CONFIG_PACKAGE_luci-i18n-nikki-zh-cn=y
           EOF
-          make defconfig
-          grep '^CONFIG_TARGET_DEVICE_.*=y$' .config
-          for key in TARGET_DEVICE_mediatek_filogic_DEVICE_cudy_tr3000-v1 TARGET_DEVICE_mediatek_filogic_DEVICE_cudy_tr3000-v1-ubootmod MTK_WIFI_DRIVER PACKAGE_kmod-mt_wifi PACKAGE_luci-app-mtwifi-cfg PACKAGE_kmod-mediatek_hnat; do
-            grep -Fx "CONFIG_$key=y" .config || { echo "::error::Missing $key"; exit 1; }
+          for pkg in mihomo-alpha kmod-wireguard wireguard-tools luci-proto-wireguard luci-app-ttyd automount block-mount kmod-fs-btrfs blkid blockdev fdisk kmod-nf-ipvs kmod-veth kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware wpad-openssl kmod-mac80211; do
+            echo "# CONFIG_PACKAGE_$pkg is not set" >> .config
           done
-          if grep -E '^CONFIG_PACKAGE_(kmod-mt7915e|kmod-mac80211|wpad-openssl)=y' .config; then exit 1; fi
+          make defconfig
           ./scripts/diffconfig.sh > tr3000.config
+          grep -Fx 'CONFIG_TARGET_mediatek_filogic_DEVICE_cudy_tr3000-v1-ubootmod=y' .config
+          grep -Fx 'CONFIG_MTK_WIFI_DRIVER=y' .config
+          grep -Fx 'CONFIG_IPV6=y' .config
+          for pkg in kmod-mt_wifi luci-app-mtwifi-cfg kmod-mediatek_hnat kmod-usb3 kmod-usb-net-cdc-ether kmod-usb-net-rndis odhcp6c odhcpd-ipv6only firewall4 mihomo-meta nikki luci-app-nikki yq ip-full kmod-tun kmod-nft-socket kmod-nft-tproxy kmod-dummy kmod-inet-diag curl ca-bundle; do
+            grep -Fx "CONFIG_PACKAGE_$pkg=y" .config || { echo "::error::Missing $pkg"; exit 1; }
+          done
+          if grep -E '^CONFIG_PACKAGE_(kmod-mt7915e|kmod-mac80211|wpad-openssl|mihomo-alpha|kmod-wireguard|wireguard-tools|openvpn.*|luci-app-(openvpn|passwall.*|openclash|ssr-plus|zerotier|tailscale))=y' .config; then exit 1; fi
+      - name: Set hostname, keep radios off until local setup and bind USB WAN
+        run: |
+          mkdir -p files/etc/init.d files/etc/rc.d files/etc/uci-defaults files/etc/hotplug.d/net files/usr/sbin
+          radio=package/mtk/applications/mtwifi-cfg/files/mtwifi.sh
+          sed -i '/set wireless.${dev}.type=mtwifi/a\                    set wireless.${dev}.disabled=1' "$radio"
+          sed -i 's/ssid="ImmortalWrt-[^"]*"/ssid="upupup"/' "$radio"
+          grep -F 'set wireless.${dev}.disabled=1' "$radio"
+          cat > files/usr/sbin/tr3000-usb <<'EOF'
+          #!/bin/sh
+          # The single USB WAN is reserved for a tethered ECM/RNDIS device.
+          dev=$1
+          case "$dev" in eth[0-9]*|usb[0-9]*|enx*|wwan[0-9]*) ;; *) exit 0 ;; esac
+          path=/sys/class/net/$dev/device
+          [ -e "$path/../idVendor" ] || exit 0
+          case "$(basename "$(readlink -f "$path/driver")")" in cdc_ether|rndis_host) ;; *) exit 0 ;; esac
+          [ ! -e /sys/class/net/f50usb ] || exit 0
+          [ ! -e /sys/class/net/$dev/master ] || exit 0
+          ip link set dev "$dev" name f50usb || {
+            ip link set dev "$dev" down || exit 1
+            ip link set dev "$dev" name f50usb || exit 1
+          }
+          logger -t tr3000 "USB WAN $dev renamed to f50usb"
+          EOF
+          cat > files/etc/hotplug.d/net/25-f50 <<'EOF'
+          if [ "$ACTION" = add ] && [ -n "$INTERFACE" ]; then
+            /usr/sbin/tr3000-usb "$INTERFACE"
+          fi
+          EOF
+          cat > files/etc/uci-defaults/zz-tr3000 <<'EOF'
+          #!/bin/sh
+          uci set 'system.@system[0].hostname=tr3000'
+          uci set network.f50=interface
+          uci set network.f50.device=f50usb
+          uci set network.f50.proto=dhcp
+          uci set network.f50.metric=20
+          uci set network.f50.ipv6=0
+          uci set network.f50v6=interface
+          uci set network.f50v6.device=f50usb
+          uci set network.f50v6.proto=dhcpv6
+          uci set network.f50v6.reqaddress=try
+          uci set network.f50v6.reqprefix=auto
+          uci set network.f50v6.metric=20
+          zone=$(uci show firewall | sed -n "s/^firewall\.\([^.]\+\)\.name='wan'$/\1/p" | head -1)
+          [ -n "$zone" ] || exit 1
+          for n in f50 f50v6; do
+            uci -q del_list "firewall.$zone.network=$n" || :
+            uci add_list "firewall.$zone.network=$n"
+          done
+          uci set 'firewall.@defaults[0].flow_offloading=0'
+          uci set 'firewall.@defaults[0].flow_offloading_hw=0'
+          exit 0
+          EOF
+          cat > files/etc/init.d/f50usb <<'EOF'
+          #!/bin/sh /etc/rc.common
+          START=19
+          start() {
+            for path in /sys/class/net/*; do /usr/sbin/tr3000-usb "$(basename "$path")"; done
+            return 0
+          }
+          EOF
+          chmod +x files/etc/init.d/f50usb
+          ln -sf ../init.d/f50usb files/etc/rc.d/S19f50usb
+          chmod +x files/usr/sbin/tr3000-usb files/etc/uci-defaults/zz-tr3000
+          for f in files/usr/sbin/tr3000-usb files/etc/hotplug.d/net/25-f50 files/etc/uci-defaults/zz-tr3000; do sh -n "$f"; done
       - name: Download and compile
         run: |
           make download -j8 || make download -j1 V=s
           make -j"$(nproc)" || make -j1 V=s
-      - name: Check and separate sysupgrade images
+      - name: Check firmware and package manifest
         run: |
           cd bin/targets/mediatek/filogic
-          for layout in stock ubootmod; do
-            device=cudy_tr3000-v1
-            if [ "$layout" = ubootmod ]; then device+=-ubootmod; fi
-            mkdir "$layout"
-            cp *-"$device"-squashfs-sysupgrade.bin "$layout/"
-            (cd "$layout" && sha256sum *.bin > SHA256SUMS)
+          mkdir ubootmod
+          cp *-cudy_tr3000-v1-ubootmod-squashfs-sysupgrade.bin ubootmod/
+          for p in nikki luci-app-nikki mihomo-meta kmod-mt_wifi kmod-usb-net-rndis kmod-usb-net-cdc-ether odhcp6c; do
+            grep -h "^$p " *.manifest || exit 1
           done
+          (cd ubootmod && sha256sum *.bin > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: TR3000-V1-128MB-stock-layout
-          path: bin/targets/mediatek/filogic/stock/
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@v4
-        with:
-          name: TR3000-V1-128MB-ubootmod-layout
+          name: TR3000-V1-128MB-112M-ubootmod-Nikki
           path: bin/targets/mediatek/filogic/ubootmod/
           if-no-files-found: error
           retention-days: 14
