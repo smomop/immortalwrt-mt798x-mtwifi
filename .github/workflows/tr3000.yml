@@ -43,6 +43,10 @@ jobs:
           grep -F '+luci-theme-argon' "$light"
           ./scripts/feeds install -p nikki mihomo-meta nikki luci-app-nikki
           ./scripts/feeds install -a
+          # Exclude unused feed recipes with circular Kconfig dependencies on this branch.
+          for link in package/feeds/nikki/mihomo-alpha package/feeds/packages/{openappid,snort3,dnsdist,knot-resolver}; do
+            if [ -L "$link" ]; then unlink "$link"; fi
+          done
       - name: Select TR3000 v1 112 MiB and import only MT7981 wireless settings
         run: |
           grep -E '^(# )?CONFIG_(MTK_|WARP_|CONNINFRA_|first_card|second_card|third_card|WED_HW_RRO_SUPPORT|WIFI_|PACKAGE_(.*mtwifi|kmod-mt_wifi|wifi-dats|wifi-scripts|wireless-tools|wireless-regdb|kmod-warp|kmod-conninfra|kmod-mediatek_hnat|iwinfo|iw=|mtk-smp))' defconfig/mt7981-ax3000.config > .config
@@ -68,7 +72,7 @@ jobs:
           CONFIG_PACKAGE_luci-app-nikki=y
           CONFIG_PACKAGE_luci-i18n-nikki-zh-cn=y
           EOF
-          for pkg in luci-theme-bootstrap luci-theme-material luci-theme-openwrt luci-theme-openwrt-2020 luci-app-argon-config mihomo-alpha kmod-wireguard wireguard-tools luci-proto-wireguard luci-app-ttyd automount block-mount kmod-fs-btrfs blkid blockdev fdisk kmod-nf-ipvs kmod-veth kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware wpad-openssl kmod-mac80211; do
+          for pkg in luci-theme-bootstrap luci-theme-material luci-theme-openwrt luci-theme-openwrt-2020 luci-app-argon-config mihomo-alpha luci-app-passwall luci-app-passwall2 luci-app-openclash luci-app-ssr-plus kmod-wireguard wireguard-tools luci-proto-wireguard luci-app-ttyd automount block-mount kmod-fs-btrfs blkid blockdev fdisk kmod-nf-ipvs kmod-veth kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware wpad-openssl kmod-mac80211; do
             echo "# CONFIG_PACKAGE_$pkg is not set" >> .config
           done
           make defconfig
@@ -81,7 +85,10 @@ jobs:
           for pkg in luci-light luci-mod-admin-full uhttpd uhttpd-mod-ubus luci-i18n-base-zh-cn kmod-mt_wifi luci-app-mtwifi-cfg kmod-mediatek_hnat kmod-usb3 kmod-usb-net-cdc-ether kmod-usb-net-rndis odhcp6c odhcpd-ipv6only firewall4 mihomo-meta nikki luci-app-nikki yq ip-full kmod-tun kmod-nft-socket kmod-nft-tproxy kmod-dummy kmod-inet-diag curl ca-bundle; do
             grep -Fx "CONFIG_PACKAGE_$pkg=y" .config || { echo "::error::Missing $pkg"; exit 1; }
           done
-          if grep -E '^CONFIG_PACKAGE_(kmod-mt7915e|kmod-mac80211|wpad-openssl|mihomo-alpha|kmod-wireguard|wireguard-tools|openvpn.*|luci-app-(openvpn|passwall.*|openclash|ssr-plus|zerotier|tailscale))=y' .config; then exit 1; fi
+          if grep -E '^CONFIG_PACKAGE_(kmod-mt7915e|kmod-mac80211|wpad-openssl|mihomo-alpha|kmod-wireguard|wireguard-tools|openvpn(-openssl|-mbedtls|-wolfssl)?|luci-app-(openvpn|passwall2?|openclash|ssr-plus|zerotier|tailscale))=y$' .config; then
+            echo '::error::Unexpected driver, VPN or proxy package selected'
+            exit 1
+          fi
       - name: Set hostname, keep radios off until local setup and bind USB WAN
         run: |
           mkdir -p files/etc/init.d files/etc/rc.d files/etc/uci-defaults files/etc/hotplug.d/net files/usr/sbin
@@ -157,7 +164,10 @@ jobs:
           mkdir ubootmod
           cp *-cudy_tr3000-v1-ubootmod-squashfs-sysupgrade.bin ubootmod/
           test "$(awk '/^luci-theme-/ {print $1}' *.manifest | sort -u)" = luci-theme-argon
-          if grep -h '^luci-app-argon-config ' *.manifest; then exit 1; fi
+          if grep -hE '^(luci-app-(argon-config|passwall2?|openclash|ssr-plus|openvpn|zerotier|tailscale)|mihomo-alpha|kmod-wireguard|wireguard-tools|openvpn(-openssl|-mbedtls|-wolfssl)?) ' *.manifest; then
+            echo '::error::Unexpected package in firmware manifest'
+            exit 1
+          fi
           for p in nikki luci-app-nikki mihomo-meta kmod-mt_wifi kmod-usb-net-rndis kmod-usb-net-cdc-ether odhcp6c; do
             grep -h "^$p " *.manifest || exit 1
           done
