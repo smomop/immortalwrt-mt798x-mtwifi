@@ -177,3 +177,33 @@ jobs:
             bin/targets/mediatek/filogic/*.manifest
             bin/targets/mediatek/filogic/*.buildinfo
           retention-days: 14
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: TR3000-V1-128MB-112M-ubootmod-Nikki
+          path: firmware
+      - name: Verify firmware and publish as Latest
+        working-directory: firmware
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          files=( *-cudy_tr3000-v1-ubootmod-squashfs-sysupgrade.bin )
+          test "${#files[@]}" -eq 1
+          test -s "${files[0]}"
+          tag="tr3000-24.10-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          cat > notes.md <<EOF
+          仅适用于 Cudy TR3000 V1 128 MB 闪存、112 MiB U-Boot 改版分区。请勿用于原厂分区或 256 MB 版。
+
+          MTWiFi、Argon、F50 USB 联网、IPv6、Nikki 和 Mihomo。首次全新安装请用网线连接 192.168.6.1，先设置管理密码和无线加密，再开启无线。
+
+          请核对 SHA256SUMS。自动构建，未经实机验证。
+          [构建记录](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
+          EOF
+          gh release create "$tag" "${files[0]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "TR3000 V1 · 112M U-Boot · 24.10 MTWiFi · #$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" --notes-file notes.md
