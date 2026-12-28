@@ -1,0 +1,99 @@
+name: TR3000 V1 128MB MTWiFi
+on:
+  workflow_dispatch:
+  push:
+    branches: [openwrt-24.10-6.6]
+    paths:
+      - .github/workflows/tr3000.yml
+      - defconfig/mt7981-ax3000.config
+      - files/**
+      - package/mtk/**
+      - target/linux/mediatek/**
+      - feeds.conf.default
+permissions:
+  contents: read
+concurrency:
+  group: tr3000-24
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/openwrt-24.10-6.6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Prepare hosted runner
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential clang flex bison g++-multilib gcc-multilib gawk gettext git libncurses-dev libssl-dev libelf-dev libtool libgmp-dev libmpc-dev libmpfr-dev zlib1g-dev python3-setuptools python3-pyelftools python3-ply rsync unzip file wget curl xxd zstd swig subversion time xsltproc ccache cmake ninja-build quilt patch pkgconf device-tree-compiler help2man re2c texinfo autoconf automake libyaml-dev libglib2.0-dev
+          df -h .
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install feeds
+        run: |
+          ./scripts/feeds update -a || ./scripts/feeds update -a
+          ./scripts/feeds install -a
+      - name: Configure both 128MB layouts with MT7981 MTWiFi
+        run: |
+          sed '/^CONFIG_TARGET_/d' defconfig/mt7981-ax3000.config > .config
+          cat >> .config <<'EOF'
+          CONFIG_TARGET_mediatek=y
+          CONFIG_TARGET_mediatek_filogic=y
+          CONFIG_TARGET_MULTI_PROFILE=y
+          # CONFIG_TARGET_ALL_PROFILES is not set
+          # CONFIG_TARGET_PER_DEVICE_ROOTFS is not set
+          CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cudy_tr3000-v1=y
+          CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cudy_tr3000-v1-ubootmod=y
+          CONFIG_PACKAGE_kmod-usb3=y
+          # CONFIG_PACKAGE_kmod-mt7915e is not set
+          # CONFIG_PACKAGE_kmod-mt7981-firmware is not set
+          # CONFIG_PACKAGE_mt7981-wo-firmware is not set
+          # CONFIG_PACKAGE_wpad-openssl is not set
+          # CONFIG_PACKAGE_kmod-mac80211 is not set
+          EOF
+          make defconfig
+          grep '^CONFIG_TARGET_DEVICE_.*=y$' .config
+          for key in TARGET_DEVICE_mediatek_filogic_DEVICE_cudy_tr3000-v1 TARGET_DEVICE_mediatek_filogic_DEVICE_cudy_tr3000-v1-ubootmod MTK_WIFI_DRIVER PACKAGE_kmod-mt_wifi PACKAGE_luci-app-mtwifi-cfg PACKAGE_kmod-mediatek_hnat; do
+            grep -Fx "CONFIG_$key=y" .config || { echo "::error::Missing $key"; exit 1; }
+          done
+          if grep -E '^CONFIG_PACKAGE_(kmod-mt7915e|kmod-mac80211|wpad-openssl)=y' .config; then exit 1; fi
+          ./scripts/diffconfig.sh > tr3000.config
+      - name: Download and compile
+        run: |
+          make download -j8 || make download -j1 V=s
+          make -j"$(nproc)" || make -j1 V=s
+      - name: Check and separate sysupgrade images
+        run: |
+          cd bin/targets/mediatek/filogic
+          for layout in stock ubootmod; do
+            device=cudy_tr3000-v1
+            if [ "$layout" = ubootmod ]; then device+=-ubootmod; fi
+            mkdir "$layout"
+            cp *-"$device"-squashfs-sysupgrade.bin "$layout/"
+            (cd "$layout" && sha256sum *.bin > SHA256SUMS)
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TR3000-V1-128MB-stock-layout
+          path: bin/targets/mediatek/filogic/stock/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TR3000-V1-128MB-ubootmod-layout
+          path: bin/targets/mediatek/filogic/ubootmod/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: TR3000-build-info
+          path: |
+            tr3000.config
+            bin/targets/mediatek/filogic/*.manifest
+            bin/targets/mediatek/filogic/*.buildinfo
+          retention-days: 14
