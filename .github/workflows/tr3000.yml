@@ -37,6 +37,10 @@ jobs:
         run: |
           echo 'src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git^2f47af550bc2562f103b4966f494e456b0e0b931' >> feeds.conf.default
           ./scripts/feeds update -a || ./scripts/feeds update -a
+          # default-settings-chn -> luci -> luci-light. Keep the UI and swap its theme.
+          light=feeds/luci/collections/luci-light/Makefile
+          sed -i 's/+luci-theme-bootstrap/+luci-theme-argon/g' "$light"
+          grep -F '+luci-theme-argon' "$light"
           ./scripts/feeds install -p nikki mihomo-meta nikki luci-app-nikki
           ./scripts/feeds install -a
       - name: Select TR3000 v1 112 MiB and import only MT7981 wireless settings
@@ -51,14 +55,8 @@ jobs:
           CONFIG_PACKAGE_odhcpd-ipv6only=y
           CONFIG_PACKAGE_luci-proto-ipv6=y
           CONFIG_PACKAGE_firewall4=y
-          # luci-light pulls in Bootstrap. Select its non-theme components directly.
-          # CONFIG_PACKAGE_luci-light is not set
-          CONFIG_PACKAGE_luci-app-firewall=y
-          CONFIG_PACKAGE_luci-mod-admin-full=y
-          CONFIG_PACKAGE_luci-proto-ppp=y
-          CONFIG_PACKAGE_rpcd-mod-rrdns=y
-          CONFIG_PACKAGE_uhttpd=y
-          CONFIG_PACKAGE_uhttpd-mod-ubus=y
+          CONFIG_PACKAGE_luci-light=y
+          CONFIG_PACKAGE_default-settings-chn=y
           CONFIG_PACKAGE_luci-theme-argon=y
           CONFIG_LUCI_LANG_zh_Hans=y
           CONFIG_PACKAGE_kmod-usb3=y
@@ -80,7 +78,7 @@ jobs:
           grep -Fx 'CONFIG_IPV6=y' .config
           test "$(grep -E '^CONFIG_PACKAGE_luci-theme-.*=y$' .config)" = 'CONFIG_PACKAGE_luci-theme-argon=y'
           if grep -Fx 'CONFIG_PACKAGE_luci-app-argon-config=y' .config; then exit 1; fi
-          for pkg in kmod-mt_wifi luci-app-mtwifi-cfg kmod-mediatek_hnat kmod-usb3 kmod-usb-net-cdc-ether kmod-usb-net-rndis odhcp6c odhcpd-ipv6only firewall4 mihomo-meta nikki luci-app-nikki yq ip-full kmod-tun kmod-nft-socket kmod-nft-tproxy kmod-dummy kmod-inet-diag curl ca-bundle; do
+          for pkg in luci-light luci-mod-admin-full uhttpd uhttpd-mod-ubus luci-i18n-base-zh-cn kmod-mt_wifi luci-app-mtwifi-cfg kmod-mediatek_hnat kmod-usb3 kmod-usb-net-cdc-ether kmod-usb-net-rndis odhcp6c odhcpd-ipv6only firewall4 mihomo-meta nikki luci-app-nikki yq ip-full kmod-tun kmod-nft-socket kmod-nft-tproxy kmod-dummy kmod-inet-diag curl ca-bundle; do
             grep -Fx "CONFIG_PACKAGE_$pkg=y" .config || { echo "::error::Missing $pkg"; exit 1; }
           done
           if grep -E '^CONFIG_PACKAGE_(kmod-mt7915e|kmod-mac80211|wpad-openssl|mihomo-alpha|kmod-wireguard|wireguard-tools|openvpn.*|luci-app-(openvpn|passwall.*|openclash|ssr-plus|zerotier|tailscale))=y' .config; then exit 1; fi
